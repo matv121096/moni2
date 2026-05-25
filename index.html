@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Control de Ruta v7.3 - Módulo Última Milla</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+    <style>
+        #interactive.viewport, #video-fachada-container { position: relative; width: 100%; height: 200px; overflow: hidden; background: #000; }
+        #interactive.viewport video, #video-fachada { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+        .laser-line { position: absolute; top: 50%; left: 10%; right: 10%; height: 2px; background-color: #ffc220; box-shadow: 0 0 8px #ffc220; transform: translateY(-50%); z-index: 10; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 font-sans min-h-screen flex flex-col justify-between">
+
+    <div id="loading-screen" class="fixed inset-0 bg-slate-950/95 flex flex-col items-center justify-center z-[60] text-white font-bold hidden">
+        <div class="animate-spin rounded-full h-12 w-12 border-4 border-t-[#ffc220] border-slate-700 mb-4"></div>
+        <p class="text-sm tracking-wide text-center px-6">Sincronizando evidencias en la nube y verificando coordenadas...</p>
+    </div>
+
+    <div id="scanner-modal" class="fixed inset-0 bg-slate-950/95 flex flex-col items-center justify-center z-50 p-4 hidden">
+        <div class="bg-slate-900 w-full max-w-sm rounded-3xl p-4 border border-slate-800 space-y-4">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+                <h3 class="text-xs font-black uppercase text-[#ffc220]">Escaneo de Guía</h3>
+                <button onclick="detenerEscaneoCamara()" class="text-slate-400 hover:text-red-400"><span class="material-icons">cancel</span></button>
+            </div>
+            <div id="interactive" class="viewport rounded-2xl overflow-hidden relative border border-slate-700"><div class="laser-line"></div></div>
+        </div>
+    </div>
+
+    <div id="fachada-modal" class="fixed inset-0 bg-slate-950/95 flex flex-col items-center justify-center z-50 p-4 hidden">
+        <div class="bg-slate-900 w-full max-w-sm rounded-3xl p-4 border border-slate-800 space-y-4 flex flex-col">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+                <h3 class="text-xs font-black uppercase text-[#ffc220]">Capture Foto de Fachada</h3>
+                <button onclick="cerrarCamaraFachada()" class="text-slate-400 hover:text-red-400"><span class="material-icons">cancel</span></button>
+            </div>
+            <div id="video-fachada-container" class="rounded-2xl overflow-hidden border border-slate-700">
+                <video id="video-fachada" autoplay playsinline></video>
+            </div>
+            <button onclick="tomarFotoFachadaVirtual()" class="w-full p-3 bg-emerald-600 text-white font-black text-xs uppercase tracking-wider rounded-xl flex items-center justify-center gap-2">
+                <span class="material-icons text-sm">photo_camera</span> Capturar Ahora
+            </button>
+        </div>
+    </div>
+
+    <header class="bg-slate-950 p-4 shadow-xl border-b border-slate-800 sticky top-0 z-40">
+        <div class="container mx-auto flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <span class="material-icons text-[#ffc220] text-2xl">local_shipping</span>
+                <div>
+                    <h1 class="text-sm font-black tracking-tight text-white">Ecommerce Walmart</h1>
+                    <p class="text-[9px] font-bold text-[#0071dc] uppercase tracking-wide">Módulo Última Milla</p>
+                </div>
+            </div>
+            <div id="gps-status" class="flex items-center gap-1 bg-red-500/10 border border-red-500/30 px-2.5 py-1 rounded-full">
+                <span id="gps-icon" class="material-icons text-red-400 text-xs animate-pulse">location_disabled</span>
+                <span id="gps-text" class="text-[9px] font-black text-red-400 uppercase">Localizando...</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="container mx-auto p-4 max-w-md my-auto w-full">
+        <div class="bg-slate-950 rounded-3xl p-5 shadow-2xl border border-slate-800 space-y-5">
+            
+            <div class="space-y-1.5">
+                <label class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">1. Escaneo de Guía</label>
+                <div class="relative flex items-center">
+                    <input type="text" id="guia-input" class="w-full pl-4 pr-14 py-3.5 bg-slate-900 border-2 border-slate-800 rounded-xl outline-none font-mono font-black text-md text-white transition-all focus:border-[#0071dc]" placeholder="Escanee o teclee la Guía" oninput="evaluarFlujoGuia()">
+                    <button onclick="iniciarEscaneoCamara()" class="absolute right-2 p-2 bg-[#0071dc] text-white rounded-lg"><span class="material-icons text-md text-[#ffc220]">qr_code_scanner</span></button>
+                </div>
+            </div>
+
+            <div id="seccion-motivos" class="space-y-1.5 opacity-40 pointer-events-none transition-all">
+                <label class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">2. Estado / Motivo de Detención</label>
+                <div class="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-1 border border-slate-900 rounded-xl p-1 bg-slate-900/20">
+                    <button onclick="seleccionarMotivo('Reprogramación', this)" class="motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"><span>Reprogramación</span><span class="material-icons text-slate-600 text-sm check-icon">radio_button_unchecked</span></button>
+                    <button onclick="seleccionarMotivo('Rechazo', this)" class="motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"><span>Rechazo</span><span class="material-icons text-slate-600 text-sm check-icon">radio_button_unchecked</span></button>
+                    <button onclick="seleccionarMotivo('Negocio Cerrado', this)" class="motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"><span>Negocio Cerrado</span><span class="material-icons text-slate-600 text-sm check-icon">radio_button_unchecked</span></button>
+                    <button onclick="seleccionarMotivo('Detención', this)" class="motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"><span>Detención</span><span class="material-icons text-slate-600 text-sm check-icon">radio_button_unchecked</span></button>
+                    <button onclick="seleccionarMotivo('Datos incorrectos', this)" class="motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"><span>Datos incorrectos</span><span class="material-icons text-slate-600 text-sm check-icon">radio_button_unchecked</span></button>
+                    <button onclick="seleccionarMotivo('Cliente ausente', this)" class="motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"><span>Cliente ausente</span><span class="material-icons text-slate-600 text-sm check-icon">radio_button_unchecked</span></button>
+                    <button onclick="seleccionarMotivo('Cancelación', this)" class="motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"><span>Cancelación</span><span class="material-icons text-slate-600 text-sm check-icon">radio_button_unchecked</span></button>
+                </div>
+            </div>
+
+            <div id="seccion-detalles-condicionales" class="space-y-1.5 hidden transition-all">
+                <label id="titulo-detalle-condicional" class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">Detalle Obligatorio</label>
+                <div id="contenedor-dinamico-input">
+                    </div>
+            </div>
+
+            <div id="seccion-evidencias" class="space-y-2 opacity-40 pointer-events-none transition-all">
+                <label class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">3. Carga Obligatoria de Evidencias</label>
+                <div class="grid grid-cols-1 gap-2">
+                    <div class="flex items-center justify-between p-3 bg-slate-900 border border-slate-800 rounded-xl">
+                        <div class="flex items-center gap-2">
+                            <span id="icon-fachada" class="material-icons text-slate-500 text-md">photo_camera</span>
+                            <span id="text-fachada" class="text-xs font-bold text-slate-300">1. Foto de fachada</span>
+                        </div>
+                        <button type="button" onclick="abrirCamaraFachada()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-[10px] font-black uppercase tracking-wider rounded-lg text-[#ffc220]">Cámara</button>
+                    </div>
+
+                    <div class="flex items-center justify-between p-3 bg-slate-900 border border-slate-800 rounded-xl">
+                        <div class="flex items-center gap-2">
+                            <span id="icon-llamadas" class="material-icons text-slate-500 text-md">phone_missed</span>
+                            <span id="text-llamadas" class="text-xs font-bold text-slate-300">2. Captura de llamadas</span>
+                        </div>
+                        <input type="file" id="file-llamadas" accept="image/*" class="hidden" onchange="comprimirFotoArchivo(this, 'llamadas')">
+                        <button type="button" onclick="document.getElementById('file-llamadas').click()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-[10px] font-black uppercase tracking-wider rounded-lg text-[#ffc220]">Galería</button>
+                    </div>
+
+                    <div class="flex items-center justify-between p-3 bg-slate-900 border border-slate-800 rounded-xl">
+                        <div class="flex items-center gap-2">
+                            <span id="icon-mensajes" class="material-icons text-slate-500 text-md">chat</span>
+                            <span id="text-mensajes" class="text-xs font-bold text-slate-300">3. Mensajes WA / SMS</span>
+                        </div>
+                        <input type="file" id="file-mensajes" accept="image/*" class="hidden" onchange="comprimirFotoArchivo(this, 'mensajes')">
+                        <button type="button" onclick="document.getElementById('file-mensajes').click()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-[10px] font-black uppercase tracking-wider rounded-lg text-[#ffc220]">Galería</button>
+                    </div>
+                </div>
+                <canvas id="canvas-compresor" class="hidden"></canvas>
+            </div>
+
+            <button onclick="enviarReporteEstricto()" id="btn-enviar" disabled class="w-full p-4 bg-slate-800 text-slate-500 rounded-xl font-black text-sm uppercase tracking-tight cursor-not-allowed">
+                Sincronizar Visita Asegurada
+            </button>
+
+        </div>
+    </main>
+
+    <script>
+        // REEMPLAZA ESTA URL CON TU ENLACE DE GOOGLE WEB APP QUE TERMINA EN /exec
+        const CLOUD_API_URL = "https://script.google.com/macros/s/AKfycbzy3hK-Cb3DSucbx0_jlgRLXBt-KK6yVe3N9p-lCWBA5eEHIiateUhQQPjNifzRgDeE/exec";
+        
+        let motivoSeleccionado = "";
+        let valorDetalleCondicional = ""; // Guardará el texto o la fecha adicional
+        let fotosObj = { fachada: "", llamadas: "", mensajes: "" };
+        let escaneandoActivo = false, lecturasConsecutivas = [];
+        let streamFachada = null;
+        let gpsData = { lat: null, lon: null, acc: "Red", tipo: "Ninguno" };
+
+        // SISTEMA GEOGRÁFICO HÍBRIDO AUTOMÁTICO
+        function inicializarGpsAutomatico() {
+            if (!navigator.geolocation) {
+                ejecutarBypassGeolocalizacionPorRed();
+                return;
+            }
+            const opciones = { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 };
+            navigator.geolocation.getCurrentPosition(
+                (p) => { 
+                    gpsData.lat = p.coords.latitude;
+                    gpsData.lon = p.coords.longitude;
+                    gpsData.acc = Math.round(p.coords.accuracy) + "m";
+                    gpsData.tipo = "Satélite Nivel 1";
+                    actualizarInterfazGps("bg-emerald-500/10 border border-emerald-500/30", "text-emerald-400", "check_circle", "GPS Asegurado (" + gpsData.acc + ")");
+                },
+                () => { ejecutarBypassGeolocalizacionPorRed(); },
+                opciones
+            );
+        }
+
+        async function ejecutarBypassGeolocalizacionPorRed() {
+            try {
+                const res = await fetch("https://ipapi.co/json/");
+                const data = await res.json();
+                if(data.latitude && data.longitude) {
+                    gpsData.lat = data.latitude;
+                    gpsData.lon = data.longitude;
+                    gpsData.acc = "Red Celular";
+                    gpsData.tipo = "Bypass de Red Nivel 2";
+                    actualizarInterfazGps("bg-amber-500/10 border border-amber-500/30", "text-amber-400", "gpp_good", "Ubicación por Red");
+                } else {
+                    marcarFalloAbsolutoGps();
+                }
+            } catch(e) { marcarFalloAbsolutoGps(); }
+        }
+
+        function actualizarInterfazGps(claseBox, claseTexto, icono, texto) {
+            const statusBox = document.getElementById('gps-status');
+            statusBox.className = "flex items-center gap-1 px-2.5 py-1 rounded-full " + claseBox;
+            document.getElementById('gps-text').innerText = texto;
+            document.getElementById('gps-text').className = "text-[9px] font-black uppercase " + claseTexto;
+            document.getElementById('gps-icon').className = "material-icons text-xs " + claseTexto;
+            document.getElementById('gps-icon').innerText = icono;
+            validarFormulario();
+        }
+
+        function marcarFalloAbsolutoGps() {
+            actualizarInterfazGps("bg-red-500/10 border border-red-500/30", "text-red-400", "location_disabled", "Sin Señal Geográfica");
+            gpsData.lat = null; gpsData.lon = null;
+            validarFormulario();
+        }
+
+        window.addEventListener('load', inicializarGpsAutomatico);
+
+        // EVALUACIÓN DE FLUJOS E INYECTOR DE CAMPOS DINÁMICOS
+        function evaluarFlujoGuia() {
+            const ok = document.getElementById('guia-input').value.trim().length > 0;
+            document.getElementById('seccion-motivos').className = ok ? "space-y-1.5 transition-all" : "space-y-1.5 opacity-40 pointer-events-none transition-all";
+            if(!ok) { reiniciarMotivos(); ocultarSeccionCondicional(); deshabilitarEvidencias(); }
+            validarFormulario();
+        }
+
+        function seleccionarMotivo(m, btn) {
+            motivoSeleccionado = m;
+            valorDetalleCondicional = ""; // Reiniciar valor
+
+            // Estilizar botón seleccionado
+            document.querySelectorAll('.motivo-btn').forEach(b => { 
+                b.className = "motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"; 
+                b.querySelector('.check-icon').innerText="radio_button_unchecked"; 
+            });
+            btn.className = "motivo-btn p-3 bg-[#0071dc]/10 border border-[#0071dc] rounded-xl text-xs font-bold text-left flex justify-between text-[#ffc220]";
+            btn.querySelector('.check-icon').innerText = "check_circle";
+
+            // LÓGICA DE DETALLES CONDICIONALES
+            const seccionCondicional = document.getElementById('seccion-detalles-condicionales');
+            const etiqueta = document.getElementById('titulo-detalle-condicional');
+            const contenedorInput = document.getElementById('contenedor-dinamico-input');
+
+            if (m === "Reprogramación") {
+                seccionCondicional.classList.remove('hidden');
+                etiqueta.innerText = "2.5 Seleccione Fecha de Reprogramación";
+                contenedorInput.innerHTML = `<input type="date" id="input-condicional" oninput="capturarValorCondicional()" class="w-full p-3.5 bg-slate-900 border-2 border-slate-800 rounded-xl outline-none font-mono font-black text-sm text-white focus:border-[#0071dc]">`;
+            } else if (m === "Rechazo") {
+                seccionCondicional.classList.remove('hidden');
+                etiqueta.innerText = "2.5 Escriba el Motivo de Rechazo";
+                contenedorInput.innerHTML = `<input type="text" id="input-condicional" oninput="capturarValorCondicional()" placeholder="Ej. Cliente no ordenó el producto" class="w-full p-3.5 bg-slate-900 border-2 border-slate-800 rounded-xl outline-none text-xs font-bold text-white focus:border-[#0071dc]">`;
+            } else if (m === "Datos incorrectos") {
+                seccionCondicional.classList.remove('hidden');
+                etiqueta.innerText = "2.5 Escriba qué dato es el incorrecto";
+                contenedorInput.innerHTML = `<input type="text" id="input-condicional" oninput="capturarValorCondicional()" placeholder="Ej. Código postal erróneo o Dirección inexistente" class="w-full p-3.5 bg-slate-900 border-2 border-slate-800 rounded-xl outline-none text-xs font-bold text-white focus:border-[#0071dc]">`;
+            } else {
+                ocultarSeccionCondicional();
+            }
+
+            document.getElementById('seccion-evidencias').className = "space-y-2 transition-all";
+            validarFormulario();
+        }
+
+        function capturarValorCondicional() {
+            const elem = document.getElementById('input-condicional');
+            valorDetalleCondicional = elem ? elem.value.trim() : "";
+            validarFormulario();
+        }
+
+        function ocultarSeccionCondicional() {
+            document.getElementById('seccion-detalles-condicionales').classList.add('hidden');
+            document.getElementById('contenedor-dinamico-input').innerHTML = "";
+            valorDetalleCondicional = "";
+        }
+
+        function reiniciarMotivos() { 
+            motivoSeleccionado = ""; 
+            document.querySelectorAll('.motivo-btn').forEach(b => { 
+                b.className = "motivo-btn p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-left flex justify-between text-slate-300"; 
+                b.querySelector('.check-icon').innerText="radio_button_unchecked"; 
+            }); 
+        }
+
+        // VALIDACIÓN ESTRICTA DEL FORMULARIO HÍBRIDO
+        function validarFormulario() {
+            const g = document.getElementById('guia-input').value.trim().length > 0;
+            const m = motivoSeleccionado !== "";
+            const f = fotosObj.fachada !== "" && fotosObj.llamadas !== "" && fotosObj.mensajes !== "";
+            const gps = gpsData.lat !== null && gpsData.lon !== null; 
+
+            // Validar que si aplica campo condicional, este no se encuentre vacío
+            let condicionalOk = true;
+            if (["Reprogramación", "Rechazo", "Datos incorrectos"].includes(motivoSeleccionado)) {
+                condicionalOk = valorDetalleCondicional.length > 0;
+            }
+
+            const btn = document.getElementById('btn-enviar');
+            if (g && m && condicionalOk && f && gps) {
+                btn.disabled = false;
+                btn.className = "w-full p-4 bg-[#0071dc] text-white rounded-xl font-black text-sm uppercase tracking-tight shadow-lg cursor-pointer";
+            } else {
+                btn.disabled = true;
+                btn.className = "w-full p-4 bg-slate-800 text-slate-500 rounded-xl font-black text-sm uppercase tracking-tight cursor-not-allowed";
+            }
+        }
+
+        // CONTROL CÁMARA INTERNA
+        async function abrirCamaraFachada() {
+            document.getElementById('fachada-modal').classList.remove('hidden');
+            try {
+                streamFachada = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } },
+                    audio: false
+                });
+                document.getElementById('video-fachada').srcObject = streamFachada;
+            } catch (err) {
+                cerrarCamaraFachada();
+                const backupInput = document.createElement('input');
+                backupInput.type = 'file';
+                backupInput.accept = 'image/*';
+                backupInput.onchange = function(e) { comprimirFotoArchivo(this, 'fachada'); };
+                backupInput.click();
+            }
+        }
+
+        function cerrarCamaraFachada() {
+            document.getElementById('fachada-modal').classList.add('hidden');
+            if (streamFachada) { streamFachada.getTracks().forEach(track => track.stop()); }
+        }
+
+        function tomarFotoFachadaVirtual() {
+            const video = document.getElementById('video-fachada');
+            const canvas = document.getElementById('canvas-compresor');
+            const ctx = canvas.getContext('2d');
+            canvas.width = 640; canvas.height = 480;
+            ctx.drawImage(video, 0, 0, 640, 480);
+            fotosObj.fachada = canvas.toDataURL('image/jpeg', 0.65);
+            document.getElementById('icon-fachada').innerText = "check_circle";
+            document.getElementById('icon-fachada').className = "material-icons text-emerald-400 text-md";
+            cerrarCamaraFachada();
+            validarFormulario();
+        }
+
+        // ESCÁNER QUAGGA
+        function iniciarEscaneoCamara() {
+            document.getElementById('scanner-modal').classList.remove('hidden');
+            escaneandoActivo = true; lecturasConsecutivas = [];
+            Quagga.init({
+                inputStream: { name: "Live", type: "LiveStream", target: document.querySelector('#interactive'), constraints: { width: 1280, height: 720, facingMode: "environment" }, singleChannel: true },
+                locator: { patchSize: "small", halfSample: true }, decoder: { readers: ["code_128_reader", "ean_reader", "upc_reader"] }, locate: true
+            }, function(err) { if (!err) Quagga.start(); });
+
+            Quagga.onDetected(function(r) {
+                if (r.codeResult && r.codeResult.code && escaneandoActivo) {
+                    const code = r.codeResult.code.trim(); if (code.length < 8) return;
+                    lecturasConsecutivas.push(code);
+                    if (lecturasConsecutivas.length >= 3 && lecturasConsecutivas.slice(-3).every(v => v === code)) {
+                        escaneandoActivo = false; document.getElementById('guia-input').value = code;
+                        detenerEscaneoCamara(); evaluarFlujoGuia();
+                    }
+                }
+            });
+        }
+
+        function detenerEscaneoCamara() { escaneandoActivo = false; document.getElementById('scanner-modal').classList.add('hidden'); try{Quagga.stop();}catch(e){} }
+
+        function comprimirFotoArchivo(input, llave) {
+            if (input.files && input.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = new Image();
+                    img.onload = function() {
+                        const canvas = document.getElementById('canvas-compresor');
+                        const ctx = canvas.getContext('2d');
+                        const maxDim = 800; 
+                        let w = img.width, h = img.height;
+                        if (w > h && w > maxDim) { h *= maxDim / w; w = maxDim; }
+                        else if (h > maxDim) { w *= maxDim / h; h = maxDim; }
+                        canvas.width = w; canvas.height = h;
+                        ctx.drawImage(img, 0, 0, w, h);
+                        fotosObj[llave] = canvas.toDataURL('image/jpeg', 0.65); 
+                        document.getElementById('icon-' + llave).innerText = "check_circle";
+                        document.getElementById('icon-' + llave).className = "material-icons text-emerald-400 text-md";
+                        validarFormulario();
+                    };
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(input.files[0]);
+            }
+        }
+
+        function deshabilitarEvidencias() {
+            document.getElementById('seccion-evidencias').className = "space-y-2 opacity-40 pointer-events-none transition-all";
+            ['fachada','llamadas','mensajes'].forEach(k => { fotosObj[k] = ""; document.getElementById('icon-'+k).className = "material-icons text-slate-500 text-md"; });
+            document.getElementById('icon-fachada').innerText = "photo_camera";
+            document.getElementById('icon-llamadas').innerText = "phone_missed";
+            document.getElementById('icon-mensajes').innerText = "chat";
+        }
+
+        // ENVÍO DE DATOS INCLUYENDO EL NUEVO CAMPO DETALLE
+        async function enviarReporteEstricto() {
+            document.getElementById('loading-screen').classList.remove('hidden');
+            const guia = document.getElementById('guia-input').value.trim();
+
+            try {
+                await fetch(CLOUD_API_URL, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: "write_incidencia",
+                        timestamp: new Date().toLocaleString("es-MX"),
+                        guia: guia,
+                        motivo: motivoSeleccionado,
+                        detalleCondicional: valorDetalleCondicional, // NUEVO CAMPO CAPTURADO
+                        fotoFachada: fotosObj.fachada,
+                        fotoLlamadas: fotosObj.llamadas,
+                        fotoMensajes: fotosObj.mensajes,
+                        latitud: gpsData.lat,
+                        longitud: gpsData.lon,
+                        precisionGps: gpsData.acc,
+                        metodoCaptura: gpsData.tipo
+                    })
+                });
+                
+                alert("✅ Reporte e incidencia guardados con éxito.");
+                document.getElementById('guia-input').value = "";
+                reiniciarMotivos(); ocultarSeccionCondicional(); deshabilitarEvidencias(); evaluarFlujoGuia();
+                inicializarGpsAutomatico();
+            } catch(e) {
+                alert("⚠️ Error de conexión.");
+            } finally {
+                document.getElementById('loading-screen').classList.add('hidden');
+            }
+        }
+    </script>
+</body>
+</html>
